@@ -87,6 +87,10 @@ Rails.application.configure do
   # Do not dump schema after migrations.
   config.active_record.dump_schema_after_migration = false
 
+  config.action_cable.mount_path = '/cable'
+  config.action_cable.url = "wss://scribe.foss.health/cable"
+  config.action_cable.allowed_request_origins = ["https://scribe.foss.health"]
+
   # Enable DNS rebinding protection and other `Host` header attacks.
   # config.hosts = [
   #   "example.com",     # Allow requests from example.com
