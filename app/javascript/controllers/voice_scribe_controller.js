@@ -47,10 +47,24 @@ export default class extends Controller {
       if (data.meta) {
         data.patient_id = data.meta.patient_id || data.patient_id
         data.doctor_id = data.meta.doctor_id || data.doctor_id
+        data.transcribed_cleaned_text = data.meta.transcribed_cleaned_text || data.transcribed_cleaned_text
       }
-      const text = data.note?.subjective || ""
-      if (text) {
-        this.addTranscription(text)
+    
+      console.log("WebSocket data received:", data)
+
+      if (data.transcribed_cleaned_text) {
+        this.replaceTranscription(data.transcribed_cleaned_text)
+      }
+      
+
+      // data may contain structured JSON from LLM
+      if (data?.right_eye || data?.left_eye) {
+        this.updateClinicalDataFromJson(data)
+      } 
+      // fallback to raw transcription text
+      else if (data.note?.subjective) {
+        const text = data.note.subjective
+        // this.addTranscription(text)
         this.updateClinicalData(text)
       }
     })
@@ -230,6 +244,13 @@ export default class extends Controller {
     this.updateTranscriptionUI()
   }
 
+
+  replaceTranscription(text) {
+    // Replace the current transcription with new text
+    this.transcription = text
+    this.updateTranscriptionUI()
+  }
+
   updateTranscriptionUI() {
     if (!this.transcription) {
       this.transcriptionContentTarget.innerHTML = `
@@ -259,6 +280,27 @@ export default class extends Controller {
     if (this.transcriptionAreaTarget) {
       this.transcriptionAreaTarget.scrollTop = this.transcriptionAreaTarget.scrollHeight
     }
+  }
+
+
+  updateClinicalDataFromJson(json) {
+    if (!json) return
+  
+    const rightEye = json.right_eye || {}
+    const leftEye = json.left_eye || {}
+  
+    this.clinicalData.od.visualAcuity = rightEye.refraction?.visual_acuity || ''
+    this.clinicalData.od.examination = (rightEye.examination || []).join('; ')
+    this.clinicalData.od.diagnosis = (rightEye.diagnosis || []).join('; ')
+    this.clinicalData.od.treatment = (rightEye.treatment_plan || []).join('; ')
+  
+    this.clinicalData.os.visualAcuity = leftEye.refraction?.visual_acuity || ''
+    this.clinicalData.os.examination = (leftEye.examination || []).join('; ')
+    this.clinicalData.os.diagnosis = (leftEye.diagnosis || []).join('; ')
+    this.clinicalData.os.treatment = (leftEye.treatment_plan || []).join('; ')
+  
+    this.updateClinicalUI()
+    console.log("🔍 Updated clinical data from JSON:", this.clinicalData)
   }
 
   updateClinicalData(text) {
