@@ -1,10 +1,16 @@
 // app/javascript/controllers/voice_scribe_controller.js
 import { Controller } from "@hotwired/stimulus"
+import consumer from "../channels/consumer"
+import createTranscriptionSubscription from "../channels/transcriptions_channel"
 
-// Configure: change if your FastAPI runs on another origin
+// Configure FastAPI URL
 const FASTAPI_URL = (window.location.hostname === "localhost")
-  ? "http://127.0.0.1:8000/transcribe-chunk"
-  : "https://your-fastapi-host.example.com/transcribe-chunk"
+  ? "http://127.0.0.1:8000/ingest-audio-chunk"
+  : "http://127.0.0.1:8000/ingest-audio-chunk"
+
+const TOKEN = "maxy123"
+const DOCTOR_ID = "oph123"
+const PATIENT_ID = "pt456"
 
 export default class extends Controller {
   static targets = [
@@ -18,19 +24,17 @@ export default class extends Controller {
 
   connect() {
     console.log("✅ VoiceScribeController connected")
-    // recording state
+
     this.mediaRecorder = null
     this.audioStream = null
     this.isRecording = false
     this.isPaused = false
 
-    // chunk and session tracking
     this.chunkSeq = 0
-    // sessionId: unique for the encounter — can be timestamp or server-provided id
     this.sessionId = `sess-${Date.now()}-${Math.floor(Math.random() * 10000)}`
 
-    // aggregated transcript state
     this.transcription = ''
+    this.recordedChunks = [] // store chunks for final merge
     this.clinicalData = {
       od: { visualAcuity: '', examination: '', diagnosis: '', treatment: '' },
       os: { visualAcuity: '', examination: '', diagnosis: '', treatment: '' },
@@ -38,18 +42,26 @@ export default class extends Controller {
     }
 
     this.initializeLucideIcons()
+
+    this.subscription = createTranscriptionSubscription((data) => {
+      if (data.meta) {
+        data.patient_id = data.meta.patient_id || data.patient_id
+        data.doctor_id = data.meta.doctor_id || data.doctor_id
+      }
+      const text = data.note?.subjective || ""
+      if (text) {
+        this.addTranscription(text)
+        this.updateClinicalData(text)
+      }
+    })
   }
 
   async toggleRecording() {
-    if (this.isRecording) {
-      await this.stopRecording()
-    } else {
-      await this.startRecording()
-    }
+    if (this.isRecording) await this.stopRecording()
+    else await this.startRecording()
   }
 
   async startRecording() {
-    // request mic
     try {
       this.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (err) {
@@ -58,7 +70,6 @@ export default class extends Controller {
       return
     }
 
-    // Prefer webm/opus for small chunks; fallback to default mime if not supported
     const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
       ? "audio/webm;codecs=opus"
       : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "")
@@ -74,54 +85,53 @@ export default class extends Controller {
     this.chunkSeq = 0
     this.isRecording = true
     this.isPaused = false
+    this.recordedChunks = [] // reset for new session
     this.updateRecordingUI()
 
-    // when a chunk is available we upload it
+    const timesliceMs = 10000
     this.mediaRecorder.ondataavailable = async (event) => {
       if (!event.data || event.data.size === 0) return
-      const chunkBlob = event.data
+      this.recordedChunks.push(event.data) // store chunk
       const seq = this.chunkSeq++
-      // upload chunk asynchronously, but don't block UI
-      this.uploadChunk(chunkBlob, seq).catch(err => {
-        console.error("uploadChunk failed:", err)
-      })
+
+      // Only call FastAPI for seq 0 (first) or seq >= 10000 (final)
+      if (seq === 0 || seq >= 10000) {
+        this.uploadChunk(event.data, seq).catch(err => console.error("uploadChunk failed:", err))
+      }
+      // this.uploadChunk(event.data, seq).catch(err => console.error("uploadChunk failed:", err))
+
+
     }
 
     this.mediaRecorder.onstop = () => {
-      // recording stopped; finalization handled elsewhere if needed
       console.log("MediaRecorder stopped")
       this.updateRecordingUI()
+      // merge chunks and upload final WebM
+      if (this.recordedChunks.length > 0) {
+        const finalBlob = new Blob(this.recordedChunks, { type: 'audio/webm;codecs=opus' })
+        this.uploadFinalBlob(finalBlob)
+      }
     }
 
-    // start and request data every 10s (10000ms)
-    const timesliceMs = 10000
     this.mediaRecorder.start(timesliceMs)
     console.log("MediaRecorder started, timeslice:", timesliceMs)
-    this.updateRecordingUI()
   }
 
   async pauseRecording() {
     if (!this.mediaRecorder) return
-    if (!this.isPaused) {
-      if (this.mediaRecorder.state === "recording") {
-        this.mediaRecorder.pause()
-        this.isPaused = true
-      }
-    } else {
-      if (this.mediaRecorder.state === "paused") {
-        this.mediaRecorder.resume()
-        this.isPaused = false
-      }
+    if (!this.isPaused && this.mediaRecorder.state === "recording") {
+      this.mediaRecorder.pause()
+      this.isPaused = true
+    } else if (this.isPaused && this.mediaRecorder.state === "paused") {
+      this.mediaRecorder.resume()
+      this.isPaused = false
     }
     this.updateRecordingUI()
   }
 
   async stopRecording() {
-    if (this.mediaRecorder && (this.mediaRecorder.state !== "inactive")) {
-      this.mediaRecorder.stop()
-    }
+    if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") this.mediaRecorder.stop()
     if (this.audioStream) {
-      // stop all tracks
       this.audioStream.getTracks().forEach(t => t.stop())
       this.audioStream = null
     }
@@ -136,6 +146,7 @@ export default class extends Controller {
     this.chunkSeq = 0
     this.sessionId = `sess-${Date.now()}-${Math.floor(Math.random() * 10000)}`
     this.transcription = ''
+    this.recordedChunks = []
     this.clinicalData = {
       od: { visualAcuity: '', examination: '', diagnosis: '', treatment: '' },
       os: { visualAcuity: '', examination: '', diagnosis: '', treatment: '' },
@@ -145,54 +156,75 @@ export default class extends Controller {
     this.updateClinicalUI()
   }
 
-  // Upload a chunk to FastAPI
   async uploadChunk(blob, seq) {
-    // optional: show uploading indicator
-    const uploadingNote = `Uploading chunk ${seq}...`
-    console.log(uploadingNote)
-    this.statusIndicatorTarget?.classList.remove("hidden")
-    this.statusIndicatorTarget.querySelector("span").textContent = uploadingNote
+    const status = this.statusIndicatorTarget
+    if (status) {
+      const span = status.querySelector("span")
+      if (span) span.textContent = `Uploading chunk ${seq}...`
+      status.classList.remove("hidden")
+    }
 
     const fd = new FormData()
     fd.append("session_id", this.sessionId)
-    fd.append("seq", seq)
-    fd.append("audio_chunk", blob, `chunk-${this.sessionId}-${seq}.webm`) // filename matters to backend
+    fd.append("chunk_index", seq)
+    fd.append("file", blob, `chunk-${this.sessionId}-${seq}.webm`)
+    fd.append('mime_type', "audio/webm")
+    fd.append('doctor_id', DOCTOR_ID)
+    fd.append('patient_id', PATIENT_ID)
+    fd.append('sent_at', new Date().toISOString())
 
-    // If your FastAPI is on a different origin, ensure CORS is configured there
-    const resp = await fetch(FASTAPI_URL, {
-      method: "POST",
-      body: fd
-    })
+    const resp = await fetch(FASTAPI_URL, { method: "POST", body: fd, headers: { 'Authorization': `Bearer ${TOKEN}` } })
 
     if (!resp.ok) {
       console.error("Chunk upload failed", resp.status, await resp.text())
-      this.statusIndicatorTarget.querySelector("span").textContent = `Upload failed (chunk ${seq})`
+      if (status) status.querySelector("span").textContent = `Upload failed (chunk ${seq})`
       return
     }
 
     const json = await resp.json()
-    // JSON should be: { transcript: "...", final: bool, seq: int }
     if (json.transcript) {
-      // append returned transcript text to the aggregated transcript
       this.transcription += (this.transcription ? " " : "") + json.transcript
       this.updateTranscriptionUI()
-      // also update clinical mapping (basic rule-based immediate mapping)
       this.updateClinicalData(json.transcript)
     }
 
-    // hide uploading indicator or show next status
-    this.statusIndicatorTarget.querySelector("span").textContent = `Uploaded chunk ${seq}`
-    setTimeout(() => {
-      if (this.isRecording) {
-        // revert to "Recording in progress..." while recording
-        this.statusIndicatorTarget.querySelector("span").textContent = "Recording in progress..."
-      } else {
-        this.statusIndicatorTarget.classList.add("hidden")
-      }
-    }, 900)
+    if (status) {
+      const span = status.querySelector("span")
+      if (span) span.textContent = `Uploaded chunk ${seq}`
+      setTimeout(() => {
+        if (this.isRecording) {
+          if (span) span.textContent = "Recording in progress..."
+        } else status.classList.add("hidden")
+      }, 900)
+    }
   }
 
-  // UI updates: reuses your existing functions
+  async uploadFinalBlob(blob) {
+    console.log("Uploading final merged blob...")
+  
+    const fd = new FormData()
+    fd.append("session_id", this.sessionId)
+    fd.append("chunk_index", 10000)   // <-- important
+    fd.append("file", blob, `session-${this.sessionId}.webm`)
+    fd.append('mime_type', "audio/webm")
+    fd.append('doctor_id', DOCTOR_ID)
+    fd.append('patient_id', PATIENT_ID)
+    fd.append('sent_at', new Date().toISOString())
+  
+    const resp = await fetch(FASTAPI_URL, {
+      method: "POST",
+      body: fd,
+      headers: { 'Authorization': `Bearer ${TOKEN}` }
+    })
+  
+    if (!resp.ok) {
+      console.error("Final upload failed", resp.status, await resp.text())
+      return
+    }
+  
+    console.log("✅ Final merged WebM uploaded successfully")
+  }
+
   addTranscription(text) {
     this.transcription += (this.transcription ? " " : "") + text
     this.updateTranscriptionUI()
@@ -217,7 +249,6 @@ export default class extends Controller {
       `
     }
 
-    // show/hide listening indicator
     if (this.isRecording && !this.isPaused) {
       this.listeningIndicatorTarget.classList.remove('hidden')
     } else {
@@ -232,25 +263,17 @@ export default class extends Controller {
 
   updateClinicalData(text) {
     const lowerText = text.toLowerCase()
-    // keep your existing rule based mapping
     if (lowerText.includes('visual acuity') || lowerText.includes('20/')) {
-      if (lowerText.includes('right') || lowerText.includes('od')) {
-        this.clinicalData.od.visualAcuity = text
-      } else if (lowerText.includes('left') || lowerText.includes('os')) {
-        this.clinicalData.os.visualAcuity = text
-      } else {
-        this.clinicalData.od.visualAcuity = text
-        this.clinicalData.os.visualAcuity = text
-      }
+      if (lowerText.includes('right') || lowerText.includes('od')) this.clinicalData.od.visualAcuity = text
+      else if (lowerText.includes('left') || lowerText.includes('os')) this.clinicalData.os.visualAcuity = text
+      else { this.clinicalData.od.visualAcuity = text; this.clinicalData.os.visualAcuity = text }
     }
 
     if (lowerText.includes('fundoscopic') || lowerText.includes('examination') || lowerText.includes('retinopathy')) {
       if (lowerText.includes('bilateral') || lowerText.includes('both eyes')) {
         this.clinicalData.od.examination = text
         this.clinicalData.os.examination = text
-      } else {
-        this.clinicalData.od.examination = text
-      }
+      } else this.clinicalData.od.examination = text
     }
 
     if (lowerText.includes('diabetic retinopathy') || lowerText.includes('diagnosis') || lowerText.includes('cataract')) {
@@ -267,20 +290,24 @@ export default class extends Controller {
   }
 
   updateClinicalUI() {
+    const updateOrFallback = (target, value, fallback) => {
+      if (target) target.innerHTML = value || fallback
+    }
+
     // OD
-    if (this.odVisualAcuityTarget) this.odVisualAcuityTarget.innerHTML = this.clinicalData.od.visualAcuity || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.odExaminationTarget) this.odExaminationTarget.innerHTML = this.clinicalData.od.examination || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.odDiagnosisTarget) this.odDiagnosisTarget.innerHTML = this.clinicalData.od.diagnosis || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.odTreatmentTarget) this.odTreatmentTarget.innerHTML = this.clinicalData.od.treatment || '<span class="text-gray-400 italic">No data captured yet</span>'
+    updateOrFallback(this.odVisualAcuityTarget, this.clinicalData.od.visualAcuity, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.odExaminationTarget, this.clinicalData.od.examination, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.odDiagnosisTarget, this.clinicalData.od.diagnosis, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.odTreatmentTarget, this.clinicalData.od.treatment, '<span class="text-gray-400 italic">No data captured yet</span>')
 
     // OS
-    if (this.osVisualAcuityTarget) this.osVisualAcuityTarget.innerHTML = this.clinicalData.os.visualAcuity || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.osExaminationTarget) this.osExaminationTarget.innerHTML = this.clinicalData.os.examination || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.osDiagnosisTarget) this.osDiagnosisTarget.innerHTML = this.clinicalData.os.diagnosis || '<span class="text-gray-400 italic">No data captured yet</span>'
-    if (this.osTreatmentTarget) this.osTreatmentTarget.innerHTML = this.clinicalData.os.treatment || '<span class="text-gray-400 italic">No data captured yet</span>'
+    updateOrFallback(this.osVisualAcuityTarget, this.clinicalData.os.visualAcuity, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.osExaminationTarget, this.clinicalData.os.examination, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.osDiagnosisTarget, this.clinicalData.os.diagnosis, '<span class="text-gray-400 italic">No data captured yet</span>')
+    updateOrFallback(this.osTreatmentTarget, this.clinicalData.os.treatment, '<span class="text-gray-400 italic">No data captured yet</span>')
 
     // General
-    if (this.generalNotesTarget) this.generalNotesTarget.innerHTML = this.clinicalData.general || '<span class="text-gray-400 italic">No recommendations captured yet</span>'
+    updateOrFallback(this.generalNotesTarget, this.clinicalData.general, '<span class="text-gray-400 italic">No recommendations captured yet</span>')
   }
 
   updateRecordingUI() {
@@ -296,11 +323,7 @@ export default class extends Controller {
       const span = recordBtn.querySelector('span')
       if (span) span.textContent = this.isPaused ? 'Resume Recording' : 'Stop Recording'
 
-      if (pauseBtn) {
-        pauseBtn.classList.remove('hidden')
-        pauseBtn.classList.add('flex')
-      }
-
+      if (pauseBtn) { pauseBtn.classList.remove('hidden'); pauseBtn.classList.add('flex') }
       if (statusIndicator) statusIndicator.classList.remove('hidden')
       if (recordingStatus) recordingStatus.classList.remove('hidden')
 
@@ -315,11 +338,7 @@ export default class extends Controller {
       const span = recordBtn.querySelector('span')
       if (span) span.textContent = 'Start Recording'
 
-      if (pauseBtn) {
-        pauseBtn.classList.add('hidden')
-        pauseBtn.classList.remove('flex')
-      }
-
+      if (pauseBtn) { pauseBtn.classList.add('hidden'); pauseBtn.classList.remove('flex') }
       if (statusIndicator) statusIndicator.classList.add('hidden')
       if (recordingStatus) recordingStatus.classList.add('hidden')
     }
@@ -329,14 +348,12 @@ export default class extends Controller {
 
   initializeLucideIcons() {
     if (typeof lucide !== 'undefined' && lucide.createIcons) {
-      try {
-        lucide.createIcons()
-      } catch (e) { /* ignore */ }
+      try { lucide.createIcons() } catch (e) { /* ignore */ }
     }
   }
 
   escapeHtml(unsafe) {
     if (!unsafe) return ''
-    return unsafe.replace(/[&<"']/g, function(m) { return ({'&':'&amp;','<':'&lt;','"':'&quot;',"'":'&#039;'}[m]) })
+    return unsafe.replace(/[&<"']/g, m => ({'&':'&amp;','<':'&lt;','"':'&quot;',"'":'&#039;'}[m]))
   }
 }
