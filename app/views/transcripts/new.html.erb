@@ -1,0 +1,199 @@
+<!-- app/views/recordings/new.html.erb -->
+<div data-controller="voice-scribe">
+  <!-- Header -->
+  <div class="border-b bg-white shadow-sm">
+      <div class="container mx-auto px-6 py-4">
+          <div class="flex items-center justify-between">
+              <div>
+                  <h1 class="text-2xl font-semibold text-gray-900">Voice Scribe - Ophthalmology</h1>
+                  <p class="text-sm text-gray-600">AI-powered clinical documentation</p>
+              </div>
+              
+              <!-- Recording Controls -->
+              <div class="flex items-center gap-3">
+                  <button id="recordBtn"
+                          data-voice-scribe-target="recordBtn"
+                          data-action="click->voice-scribe#toggleRecording"
+                          class="gap-2 px-6 py-3 rounded-lg font-medium transition-colors bg-blue-600 hover:bg-blue-700 text-white flex items-center">
+                      <i data-lucide="mic" class="h-4 w-4"></i>
+                      <span>Start Recording</span>
+                  </button>
+                  
+                  <button id="pauseBtn"
+                          data-voice-scribe-target="pauseBtn"
+                          data-action="click->voice-scribe#pauseRecording"
+                          class="gap-2 px-6 py-3 rounded-lg font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 hidden flex items-center">
+                      <i data-lucide="pause" class="h-4 w-4"></i>
+                      <span>Pause</span>
+                  </button>
+                  
+                  <button id="resetBtn"
+                          data-voice-scribe-target="resetBtn"
+                          data-action="click->voice-scribe#resetSession"
+                          class="gap-2 px-6 py-3 rounded-lg font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 flex items-center">
+                      <i data-lucide="rotate-ccw" class="h-4 w-4"></i>
+                      <span>Reset</span>
+                  </button>
+              </div>
+          </div>
+          
+          <!-- Status Indicator -->
+          <div id="statusIndicator" data-voice-scribe-target="statusIndicator" class="mt-4 hidden">
+              <div class="flex items-center gap-2">
+                  <div class="h-3 w-3 rounded-full bg-red-500 animate-pulse"></div>
+                  <span class="text-sm text-gray-600">Recording in progress...</span>
+              </div>
+          </div>
+      </div>
+  </div>
+
+  <!-- Main Content -->
+  <div class="container mx-auto px-6 py-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-200px)]">
+          <!-- Transcription Panel -->
+          <div class="flex flex-col h-full bg-white rounded-lg border border-gray-200 shadow-sm">
+              <div class="p-4 border-b border-gray-200 bg-gray-50 rounded-t-lg">
+                  <div class="flex items-center gap-2">
+                      <i data-lucide="mic" class="h-5 w-5 text-blue-600"></i>
+                      <h2 class="text-lg font-semibold text-gray-900">Live Transcription</h2>
+                      <div id="recordingStatus" data-voice-scribe-target="recordingStatus" class="ml-auto hidden">
+                          <div class="flex items-center gap-2">
+                              <div class="h-2 w-2 rounded-full bg-red-500 animate-pulse"></div>
+                              <span class="text-sm text-gray-600">Recording</span>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+              
+              <div class="flex-1 p-4 overflow-hidden">
+                  <div class="h-full overflow-y-auto" id="transcriptionArea" data-voice-scribe-target="transcriptionArea">
+                      <div id="transcriptionContent" data-voice-scribe-target="transcriptionContent" class="space-y-3">
+                          <div class="flex items-center justify-center h-full text-center">
+                              <div class="text-gray-500">
+                                  <i data-lucide="mic" class="h-12 w-12 mx-auto mb-4 opacity-50"></i>
+                                  <p class="text-lg mb-2 text-gray-700">Ready to transcribe</p>
+                                  <p class="text-sm">Click "Start Recording" to begin voice transcription</p>
+                              </div>
+                          </div>
+                      </div>
+                      
+                      <div id="listeningIndicator" data-voice-scribe-target="listeningIndicator" class="hidden">
+                          <div class="flex items-center gap-2 text-blue-600 mt-4">
+                              <div class="h-2 w-2 rounded-full bg-blue-600 animate-pulse"></div>
+                              <span class="text-sm">Listening...</span>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+          </div>
+          
+          <!-- Clinical Panel -->
+          <div class="flex flex-col h-full bg-white rounded-lg border border-gray-200 shadow-sm">
+              <div class="p-4 border-b border-gray-200 bg-gray-50 rounded-t-lg">
+                  <div class="flex items-center gap-2">
+                      <i data-lucide="file-text" class="h-5 w-5 text-teal-600"></i>
+                      <h2 class="text-lg font-semibold text-gray-900">Clinical Documentation</h2>
+                  </div>
+              </div>
+              
+              <div class="flex-1 p-4 overflow-hidden">
+                  <div class="h-full overflow-y-auto space-y-6">
+                      <!-- OD and OS Grid -->
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <!-- Right Eye (OD) -->
+                          <div class="space-y-4">
+                              <div class="flex items-center gap-2 pb-2 border-b border-blue-100">
+                                  <div class="w-3 h-3 rounded-full bg-blue-600"></div>
+                                  <h3 class="font-semibold text-blue-900">Right Eye (OD)</h3>
+                              </div>
+                              
+                              <div class="space-y-3">
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Visual Acuity</label>
+                                      <div id="od-visual-acuity" data-voice-scribe-target="odVisualAcuity" class="mt-1 p-2 bg-blue-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-blue-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Examination</label>
+                                      <div id="od-examination" data-voice-scribe-target="odExamination" class="mt-1 p-2 bg-blue-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-blue-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Diagnosis</label>
+                                      <div id="od-diagnosis" data-voice-scribe-target="odDiagnosis" class="mt-1 p-2 bg-blue-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-blue-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Treatment</label>
+                                      <div id="od-treatment" data-voice-scribe-target="odTreatment" class="mt-1 p-2 bg-blue-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-blue-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                              </div>
+                          </div>
+                          
+                          <!-- Left Eye (OS) -->
+                          <div class="space-y-4">
+                              <div class="flex items-center gap-2 pb-2 border-b border-teal-100">
+                                  <div class="w-3 h-3 rounded-full bg-teal-600"></div>
+                                  <h3 class="font-semibold text-teal-900">Left Eye (OS)</h3>
+                              </div>
+                              
+                              <div class="space-y-3">
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Visual Acuity</label>
+                                      <div id="os-visual-acuity" data-voice-scribe-target="osVisualAcuity" class="mt-1 p-2 bg-teal-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-teal-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Examination</label>
+                                      <div id="os-examination" data-voice-scribe-target="osExamination" class="mt-1 p-2 bg-teal-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-teal-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Diagnosis</label>
+                                      <div id="os-diagnosis" data-voice-scribe-target="osDiagnosis" class="mt-1 p-2 bg-teal-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-teal-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                                  
+                                  <div>
+                                      <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Treatment</label>
+                                      <div id="os-treatment" data-voice-scribe-target="osTreatment" class="mt-1 p-2 bg-teal-50 rounded text-sm text-gray-800 min-h-[2.5rem] border border-teal-100">
+                                          <span class="text-gray-400 italic">No data captured yet</span>
+                                      </div>
+                                  </div>
+                              </div>
+                          </div>
+                      </div>
+                      
+                      <!-- General Notes -->
+                      <div class="space-y-3">
+                          <div class="flex items-center gap-2 pb-2 border-b border-gray-200">
+                              <div class="w-3 h-3 rounded-full bg-gray-600"></div>
+                              <h3 class="font-semibold text-gray-900">General Notes</h3>
+                          </div>
+                          
+                          <div>
+                              <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Recommendations & Follow-up</label>
+                              <div id="general-notes" data-voice-scribe-target="generalNotes" class="mt-1 p-3 bg-gray-50 rounded text-sm text-gray-800 min-h-[3rem] border border-gray-200">
+                                  <span class="text-gray-400 italic">No recommendations captured yet</span>
+                              </div>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+          </div>
+      </div>
+  </div>
+</div>
